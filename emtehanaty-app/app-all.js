@@ -301,7 +301,7 @@ window.SEED = (function () {
     { edu: 'azhar', title: 'ركن الطالب — قطاع المعاهد الأزهرية', org: 'الأزهر الشريف', url: 'https://mtrl.azhar.gov.eg/education/', date: '2026/2027' }
   ];
 
-  return { stages, grades, subjects, terms, edus, azharGrades, azharSubjects, azharTypes, azharStages, examTypes, governorates, years, templates, officialSources, exams, bank, reviews };
+  return { seedVersion: '2026-12-30.1', stages, grades, subjects, terms, edus, azharGrades, azharSubjects, azharTypes, azharStages, examTypes, governorates, years, templates, officialSources, exams, bank, reviews };
 })();
 /* mock موجود داخل store.js */
 /* واجهة التخزين: تستخدم جسر الأندرويد (SQLite) أو localStorage في المتصفح للتجربة */
@@ -358,6 +358,17 @@ window.Store = {
     this.d.reports = raw.reports || [];
     this.d.settings = Object.assign({ theme: 'light', pin: '1234', notif: '1', fontSize: 1, adminName: 'إدارة امتحاناتي' }, raw.settings || {});
     this.d.stats = raw.stats || {};
+    /* دمج الامتحانات الرسمية المدمجة الجديدة بعد تحديث التطبيق دون المساس ببيانات المستخدم */
+    const seedVer = String(seed.seedVersion || '1');
+    let merged = false;
+    if (String(raw.seedMerged || '') !== seedVer) {
+      const have = {};
+      this.d.exams.forEach(e => { have[e.id] = 1; });
+      (seed.exams || []).forEach(e => {
+        if (+e.official === 1 && !have[e.id]) { this.d.exams.push(e); merged = true; }
+      });
+      this.d.settings.seedMerged = seedVer;
+    }
     if (window.Android.isMock && /demo=1/.test(location.href) && !this.d.results.length) {
       const ex = this.d.exams[0];
       this.d.results.push({ id: 'resdemo', examId: ex.id, title: ex.title, grade: ex.grade, subject: ex.subject,
@@ -368,7 +379,7 @@ window.Store = {
       const m = /edu=(azhar|general)/.exec(location.href);
       if (m) this.d.settings.edu = m[1];
     }
-    if (first) this.persistAll();
+    if (first || merged) this.persistAll();
     return this;
   },
 
