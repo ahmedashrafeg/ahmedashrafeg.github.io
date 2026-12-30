@@ -506,6 +506,155 @@ window.Store = {
     return { ok: true, count: n };
   }
 };
+/* مزامنة Supabase — الحساب اختياري، والنسخة المحلية هي الأصل بدون إنترنت */
+(function () {
+  const CFG = {
+    url: 'https://cnnonhgbvgmtdtkluelh.supabase.co',
+    key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNubm9uaGdidmdtdGR0a2x1ZWxoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg2NTI5MjcsImV4cCI6MjExNDIyODkyN30.MBFupXisBn7jpFU620mPMMc5XHfKV-qbromFGOw5rrM'
+  };
+  let seq = 0;
+  const pending = {};
+
+  function available() { return !!(window.Android && window.Android.httpJson); }
+
+  function request(method, path, body, prefer) {
+    return new Promise((resolve) => {
+      if (!available()) { resolve({ status: -1, body: '' }); return; }
+      const id = 'sb' + (++seq);
+      const s = Store.setting('sbToken') || '';
+      window['Sb_cb_' + id] = (status, text) => {
+        delete window['Sb_cb_' + id];
+        resolve({ status: status, body: text || '' });
+      };
+      try {
+        window.Android.httpJson(method, CFG.url + path, body ? JSON.stringify(body) : '', s, CFG.key, prefer || '', 'Sb_cb_' + id);
+      } catch (e) {
+        resolve({ status: -1, body: '' });
+      }
+      setTimeout(() => { if (window['Sb_cb_' + id]) { delete window['Sb_cb_' + id]; resolve({ status: -2, body: '' }); } }, 30000);
+    });
+  }
+
+  function parse(r) { try { return JSON.parse(r.body || '{}'); } catch (e) { return {}; } }
+
+  const Sb = {
+    cfg: CFG,
+    available,
+    user() { const id = Store.setting('sbUser'); return id ? { id: id, email: Store.setting('sbEmail') || '' } : null; },
+    signedIn() { return !!Store.setting('sbToken') && !!Store.setting('sbUser'); },
+
+    async signIn(email, password) {
+      const r = await request('POST', '/auth/v1/token?grant_type=password', { email: email, password: password });
+      const d = parse(r);
+      if (r.status === 200 && d.access_token) { this._save(d); return { ok: true }; }
+      const msg = (d.error_description || d.msg || d.error || '').toString();
+      return { ok: false, msg: msg || ('تعذر الدخول (' + r.status + ')') };
+    },
+
+    async signUp(email, password, name) {
+      const r = await request('POST', '/auth/v1/signup', { email: email, password: password, data: { full_name: name || '' } });
+      const d = parse(r);
+      if (r.status === 200 && d.access_token) { this._save(d); return { ok: true }; }
+      if (r.status === 200) return { ok: true, needConfirm: true };
+      const msg = (d.msg || d.error_description || d.error || '').toString();
+      return { ok: false, msg: msg || ('تعذر إنشاء الحساب (' + r.status + ')') };
+    },
+
+    _save(d) {
+      Store.setting('sbToken', d.access_token || '');
+      Store.setting('sbRefresh', d.refresh_token || '');
+      Store.setting('sbExp', String(Date.now() + ((d.expires_in || 3600) * 1000)));
+      const u = d.user || {};
+      Store.setting('sbUser', u.id || '');
+      Store.setting('sbEmail', u.email || '');
+    },
+
+    async refresh() {
+      const rt = Store.setting('sbRefresh');
+      if (!rt) return false;
+      const r = await request('POST', '/auth/v1/token?grant_type=refresh_token', { refresh_token: rt });
+      const d = parse(r);
+      if (r.status === 200 && d.access_token) { this._save(d); return true; }
+      return false;
+    },
+
+    async signOut() {
+      ['sbToken', 'sbRefresh', 'sbExp', 'sbUser', 'sbEmail'].forEach(k => Store.setting(k, ''));
+    },
+
+    async ensure() {
+      if (!this.signedIn()) return false;
+      const exp = +(Store.setting('sbExp') || 0);
+      if (exp && Date.now() > exp - 60000) return await this.refresh();
+      return true;
+    },
+
+    /* رفع النتائج غير المرفوعة ثم سحب نتائج الحساب */
+    async sync(silent) {
+      if (!available()) return { ok: false, msg: 'المزامنة متاحة داخل التطبيق فقط' };
+      if (!this.signedIn()) return { ok: false, msg: 'سجّل الدخول أولًا' };
+      const ok = await this.ensure();
+      if (!ok) return { ok: false, msg: 'انتهت الجلسة — سجّل الدخول من جديد' };
+      const uid = Store.setting('sbUser');
+      let pushed = 0;
+
+      const results = Store.d.results || [];
+      for (const r of results) {
+        if (r.synced) continue;
+        const row = {
+          user_id: uid,
+          exam_id: String(r.examId || r.id || ''),
+          exam_title: String(r.title || ''),
+          system: String(Store.edu() || 'general'),
+          stage: String(r.grade || ''),
+          subject: String(r.subject || ''),
+          governorate: String(r.gov || ''),
+          score: Number(r.correct || 0),
+          total: Number(r.graded || r.total || 0),
+          answers: r.answers || {},
+          duration_seconds: Number(r.duration || 0),
+          taken_at: new Date(r.date || Date.now()).toISOString()
+        };
+        const res = await request('POST', '/rest/v1/results', row, 'return=minimal');
+        if (res.status >= 200 && res.status < 300) { r.synced = true; pushed++; }
+      }
+      if (pushed) { try { window.Android.saveAll(JSON.stringify(Object.assign({ seeded: true }, Store.d))); } catch (e) { } }
+
+      const favs = Store.d.favs || [];
+      for (const id of favs) {
+        await request('POST', '/rest/v1/favorites', { user_id: uid, exam_id: String(id) }, 'resolution=merge-duplicates,return=minimal');
+      }
+
+      let pulled = 0;
+      const got = await request('GET', '/rest/v1/results?select=*&user_id=eq.' + encodeURIComponent(uid) + '&order=taken_at.desc&limit=200');
+      if (got.status === 200) {
+        const rows = parse(got);
+        if (Array.isArray(rows)) {
+          const known = {};
+          (Store.d.results || []).forEach(r => { known[(r.examId || '') + '|' + Math.round((r.date || 0) / 1000)] = 1; });
+          rows.forEach(row => {
+            const key = String(row.exam_id || '') + '|' + Math.round(new Date(row.taken_at).getTime() / 1000);
+            if (known[key]) return;
+            const local = {
+              id: 'res' + Math.random().toString(36).slice(2, 10),
+              examId: row.exam_id, title: row.exam_title, grade: row.stage, subject: row.subject,
+              correct: row.score, graded: row.total, total: row.total, percent: row.total ? Math.round((row.score / row.total) * 100) : 0,
+              answers: row.answers || {}, date: new Date(row.taken_at).getTime(), synced: true, remote: true
+            };
+            Store.d.results.push(local);
+            pulled++;
+          });
+        }
+      }
+      if (pulled) { try { window.Android.saveAll(JSON.stringify(Object.assign({ seeded: true }, Store.d))); } catch (e) { } }
+      Store.setting('sbLastSync', String(Date.now()));
+      if (!silent) { }
+      return { ok: true, pushed: pushed, pulled: pulled };
+    }
+  };
+
+  window.Sb = Sb;
+})();
 /* محرّك تحويل الامتحان إلى صور — رسم نصوص حقيقي على Canvas (بدون توليد صور بالذكاء الاصطناعي)
    الخطوط: Noto Naskh Arabic (نصوص الامتحان) + Noto Kufi Arabic (العناوين) */
 window.Render = (function () {
@@ -1542,11 +1691,41 @@ window.Render = (function () {
     </div>`;
   }
 
+
+  /* ---------------- الحساب والمزامنة ---------------- */
+  function account() {
+    const u = (window.Sb && window.Sb.user()) || null;
+    const last = +(S().setting('sbLastSync') || 0);
+    const when = last ? new Date(last).toLocaleString('ar-EG') : 'لم تتم بعد';
+    if (u) {
+      return `<div class="sec-title"><h3>الحساب والمزامنة</h3></div>
+      <div class="card center">
+        <div class="small">مسجّل الدخول بـ</div>
+        <div style="font-family:var(--ui-b);font-size:14px;margin:4px 0 2px">${esc(u.email || '')}</div>
+        <div class="small">آخر مزامنة: ${when}</div>
+      </div>
+      <button class="btn gold block mt12" onclick="App.accountSync()">${I('refresh')} مزامنة الآن</button>
+      <button class="btn ghost block mt8" onclick="App.accountOut()">تسجيل الخروج</button>
+      <div class="small center mt8">بياناتك المحلية تفضل موجودة بعد تسجيل الخروج.</div>`;
+    }
+    return `<div class="sec-title"><h3>الحساب والمزامنة</h3></div>
+    <div class="card">
+      <div class="small">الحساب اختياري — التطبيق شغال بالكامل بدون تسجيل. لو سجّلت، نتائجك ومفضلتك تتزامن مع أجهزتك التانية.</div>
+      <div class="field mt8"><label>الإيميل</label><input id="accEmail" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com"></div>
+      <div class="field"><label>كلمة السر</label><input id="accPass" type="password" autocomplete="current-password" placeholder="٦ أحرف على الأقل"></div>
+      <div class="field"><label>الاسم (اختياري)</label><input id="accName" placeholder="اسمك"></div>
+      <button class="btn gold block" onclick="App.accountIn()">دخول</button>
+      <button class="btn ghost block mt8" onclick="App.accountUp()">إنشاء حساب جديد</button>
+      <div class="small center mt8">مابنحفظش كلمة السر على الجهاز — بنحفظ رمز الجلسة فقط.</div>
+    </div>`;
+  }
+
   function settings() {
     const s = S().d.settings;
     return `<div class="sec-title"><h3>الإعدادات</h3></div>
     <div class="list">
       <button class="it" onclick="App.go('#/choose')"><span class="em">${I('school')}</span><span style="flex:1"><b>النظام التعليمي</b><small>الحالي: ${S().eduName() || 'لم يُحدد'} — اضغط للتغيير</small></span><span class="go">›</span></button>
+      <button class="it" onclick="App.go('#/account')"><span class="em">${I('key')}</span><span style="flex:1"><b>الحساب والمزامنة</b><small>${(window.Sb && window.Sb.signedIn()) ? 'مسجّل: ' + esc((window.Sb.user() || {}).email || '') : 'اختياري — سجّل لتتزامن نتائجك'}</small></span><span class="go">›</span></button>
       <button class="it" onclick="App.toggleTheme()"><span class="em">${I('moon')}</span><span style="flex:1"><b>الوضع الليلي</b><small>${s.theme === 'dark' ? 'مُفعّل' : 'غير مُفعّل'}</small></span><span class="go">${s.theme === 'dark' ? '✓' : ''}</span></button>
       <button class="it" onclick="App.toggleNotif()"><span class="em">${I('bell')}</span><span style="flex:1"><b>الإشعارات</b><small>${s.notif === '1' ? 'مُفعّلة — تنبيه بامتحان اليوم' : 'متوقفة'}</small></span><span class="go">${s.notif === '1' ? '✓' : ''}</span></button>
       <button class="it" onclick="App.testNotif()"><span class="em">${I('flask')}</span><span style="flex:1"><b>تجربة إشعار</b><small>للتأكد أن الإشعارات تعمل على جهازك</small></span><span class="go">›</span></button>
@@ -1603,7 +1782,7 @@ window.Render = (function () {
     <div class="note mt12">المحتوى الحالي نماذج تدريبية من إعداد التطبيق ومُعلَّمة بذلك، ويُضاف المحتوى الرسمي بمصدره بعد التحقق.</div>`;
   }
 
-  window.Views = { choose, sources, home, sections, browse, exam, startSolve, solveView, result, results, pages, bank, reviews, review, fav, more, settings, about, qBlock, esc, dateStr, examCard, empty, getSolve: () => solve, setSolve: s => { solve = s; }, getFilters: () => filters, setFilters: f => { filters = f; } };
+  window.Views = { choose, sources, home, sections, browse, exam, startSolve, solveView, result, results, pages, bank, reviews, review, fav, more, settings, account, about, qBlock, esc, dateStr, examCard, empty, getSolve: () => solve, setSolve: s => { solve = s; }, getFilters: () => filters, setFilters: f => { filters = f; } };
 })();
 /* لوحة الإدارة المحمية */
 (function () {
@@ -1768,6 +1947,9 @@ window.Render = (function () {
           <option value="essay" ${q.type === 'essay' ? 'selected' : ''}>مقالي</option>
         </select></div>
       <div class="field"><label>نص السؤال</label><textarea id="qText">${esc(q.text)}</textarea></div>
+      ${(window.Android && window.Android.ocr) ? `<button class="btn ghost sm block" onclick="Admin.pickOcr()">${I('image', 15)} استخراج نص من صورة (OCR)</button>
+      <div class="small center" style="margin-bottom:8px">يقرأ النص العربي من صورة السؤال — راجعه وصحّحه قبل الحفظ</div>
+      <input type="file" id="ocrFile" accept="image/*" style="display:none" onchange="Admin.runOcr(this)">` : ''}
       <div id="qChoicesWrap" class="${q.type === 'mcq' ? '' : 'hidden'}">
         <div class="field"><label>الاختيارات (سطر لكل اختيار)</label>
           <textarea id="qChoices">${esc((q.choices || []).join('\n'))}</textarea></div>
@@ -1898,6 +2080,18 @@ window.Render = (function () {
       window.App.render();
     },
     newQ() { edQ = null; window.App.modal(qForm(null)); },
+    pickOcr() { const el = document.getElementById('ocrFile'); if (el) el.click(); },
+    runOcr(input) {
+      const f = input.files && input.files[0];
+      if (!f) return;
+      const fr = new FileReader();
+      fr.onload = () => {
+        window.__ocrTarget = 'qText';
+        window.App.toast('جارٍ قراءة الصورة...');
+        try { window.Android.ocr(String(fr.result), 'ocr'); } catch (e) { window.App.toast('تعذر تشغيل OCR'); }
+      };
+      fr.readAsDataURL(f);
+    },
     editQ(i) { edQ = i; const q = JSON.parse(JSON.stringify(ed.questions[i])); q.__edit = true; window.App.modal(qForm(q)); },
     qTypeChange(t) { document.getElementById('qChoicesWrap').classList.toggle('hidden', t !== 'mcq'); },
     saveQ() {
@@ -2041,6 +2235,7 @@ window.Render = (function () {
       document.getElementById('splashLogo').innerHTML = logoHTML(112);
       document.getElementById('barLogo').innerHTML = logoHTML(34);
       S().init();
+      this.checkNotices();
       if (S().setting('theme') === 'dark') document.body.classList.add('dark');
       const s = document.getElementById('splash');
       setTimeout(() => { s.classList.add('hidden'); document.getElementById('app').classList.remove('hidden'); }, 900);
@@ -2058,6 +2253,7 @@ window.Render = (function () {
       if (!S().edu()) location.hash = '#/choose';
       this.render();
       this.startTimer();
+      this.autoSync();
     },
 
     setEdu(e) {
@@ -2104,6 +2300,7 @@ window.Render = (function () {
       else if (root === 'fav') html = V.fav();
       else if (root === 'more') html = V.more();
       else if (root === 'settings') html = V.settings();
+      else if (root === 'account') html = V.account();
       else if (root === 'about') html = V.about();
       else if (root === 'admin') html = window.Admin.route(parts.slice(1), params);
       else html = V.home();
@@ -2120,10 +2317,93 @@ window.Render = (function () {
       this.startTimer();
     },
 
+
+    /* --- الحساب والمزامنة --- */
+    accountIn() {
+      const g = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      const email = g('accEmail'), pass = document.getElementById('accPass') ? document.getElementById('accPass').value : '';
+      if (!email || !pass) { this.toast('اكتب الإيميل وكلمة السر'); return; }
+      this.toast('جارٍ تسجيل الدخول...');
+      window.Sb.signIn(email, pass).then(r => {
+        if (!r.ok) { this.toast(r.msg || 'تعذر الدخول'); return; }
+        this.toast('تم تسجيل الدخول');
+        this.render();
+        setTimeout(() => { window.Sb.sync(false).then(x => { if (x && x.ok) { this.toast('تمت المزامنة'); this.render(); } }); }, 300);
+      });
+    },
+    accountUp() {
+      const g = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      const email = g('accEmail'), name = g('accName');
+      const pass = document.getElementById('accPass') ? document.getElementById('accPass').value : '';
+      if (!email || pass.length < 6) { this.toast('اكتب إيميل وكلمة سر ٦ أحرف على الأقل'); return; }
+      this.toast('جارٍ إنشاء الحساب...');
+      window.Sb.signUp(email, pass, name).then(r => {
+        if (!r.ok) { this.toast(r.msg || 'تعذر إنشاء الحساب'); return; }
+        this.toast(r.needConfirm ? 'افتح إيميلك لتأكيد الحساب ثم سجّل الدخول' : 'تم إنشاء الحساب وتسجيل الدخول');
+        this.render();
+      });
+    },
+    accountOut() {
+      window.Sb.signOut().then(() => { this.toast('تم تسجيل الخروج'); this.render(); });
+    },
+    accountSync() {
+      this.toast('جارٍ المزامنة...');
+      window.Sb.sync(false).then(r => {
+        if (!r.ok) { this.toast(r.msg || 'تعذرت المزامنة'); return; }
+        this.toast('تمت المزامنة — مرفوع ' + (r.pushed || 0) + ' وسحبت ' + (r.pulled || 0));
+        this.render();
+      });
+    },
+
+    autoSync() {
+      try {
+        if (!window.Sb || !window.Sb.signedIn()) return;
+        setTimeout(() => { window.Sb.sync(true).then(r => { if (r && r.ok) this.render(); }).catch(() => { }); }, 4000);
+      } catch (e) { }
+    },
+
+    /* تنبيهات من السيرفر: يجيب notify.json مرة كل ١٢ ساعة ويعرض إشعارًا للجديد فقط */
+    checkNotices() {
+      try {
+        if (!window.Android || !window.Android.fetchJsonCb) return;
+        const last = +(S().setting('noticeCheck') || 0);
+        if (Date.now() - last < 12 * 3600 * 1000) return;
+        S().setting('noticeCheck', Date.now());
+        const url = String(S().setting('contentUrl') || '');
+        const base = url.replace(/[^/]*$/, '');
+        if (!base) return;
+        window.App.onNotices = (txt) => {
+          try {
+            const d = JSON.parse(txt || '{}');
+            const items = (d.items || []).filter(x => x && x.id);
+            const seen = String(S().setting('seenNotices') || '').split(',').filter(Boolean);
+            const fresh = items.filter(x => seen.indexOf(x.id) < 0);
+            fresh.slice(0, 3).forEach(x => {
+              try { window.Android.notify(x.title || 'امتحاناتي', x.body || ''); } catch (e) { }
+            });
+            if (fresh.length) {
+              S().setting('seenNotices', seen.concat(fresh.map(x => x.id)).slice(-50).join(','));
+            }
+          } catch (e) { }
+        };
+        window.Android.fetchJsonCb(base + 'notify.json', 'App.onNotices');
+      } catch (e) { }
+    },
+
     toast(msg) {
       const t = document.getElementById('toast');
       t.textContent = msg; t.classList.add('show');
       clearTimeout(this._tt); this._tt = setTimeout(() => t.classList.remove('show'), 2400);
+    },
+
+    /* نتيجة استخراج النص من صورة (OCR) — للمراجعة قبل الحفظ */
+    onOcr(txt) {
+      const el = document.getElementById(window.__ocrTarget || 'qText');
+      if (!el) return;
+      const clean = String(txt || '').replace(/\r/g, '').trim();
+      if (!clean) { this.toast('مقدرتش أقرأ نص واضح من الصورة — جرّب صورة أوضح'); return; }
+      el.value = (el.value ? el.value.replace(/\s+$/, '') + '\n' : '') + clean;
+      this.toast('تم استخراج النص — راجعه وصحّحه قبل الحفظ');
     },
 
     modal(html) {
