@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<meta name="theme-color" content="#0B1F3A">
+<title>امتحاناتي | EMTEHANATY</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/ahmedashrafeg/ahmedashrafeg.github.io@main/emtehanaty-app/app-all.css">
+</head>
+<body>
+<div id="splash" class="splash">
+  <div class="splash-inner">
+    <div class="logo-mark big" id="splashLogo"></div>
+    <h1 class="splash-title">امتحاناتي</h1>
+    <div class="splash-latin">EMTEHANATY</div>
+    <p class="splash-slogan">استعد.. انجح.. حقق حلمك</p>
+    <div class="splash-loader"><span></span></div>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <header id="appbar" class="appbar">
+    <button id="btnBack" class="abtn hidden" aria-label="رجوع">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5.5 4 12l6 6.5"/><path d="M4.5 12H20"/></svg>
+    </button>
+    <div class="brand" id="brand">
+      <div class="logo-mark sm" id="barLogo"></div>
+      <div class="brand-txt">
+        <div class="brand-name">امتحاناتي</div>
+        <div class="brand-sub">استعد.. انجح.. حقق حلمك</div>
+      </div>
+    </div>
+    <div class="abtn-spacer"></div>
+    <button id="btnSearch" class="abtn" aria-label="بحث">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.2"/><path d="M15.6 15.6 20 20"/></svg>
+    </button>
+    <button id="btnTheme" class="abtn" aria-label="الوضع الليلي">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 3.6A7.6 7.6 0 1 0 20.4 16 8.8 8.8 0 0 1 16.2 3.6Z"/></svg>
+    </button>
+  </header>
+
+  <div id="searchbar" class="searchbar hidden">
+    <input id="qInput" type="search" placeholder="ابحث بالمحافظة أو الصف أو المادة أو اسم الامتحان" autocomplete="off">
+    <button id="qGo" class="btn gold sm">بحث</button>
+  </div>
+
+  <main id="view" class="view"></main>
+
+  <nav id="tabbar" class="tabbar">
+    <button data-route="#/home" class="tab on"><i><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.2 12 4.2l8 7v8.3a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 19.5Z"/><path d="M9.5 21v-6h5v6"/></svg></i><span>الرئيسية</span></button>
+    <button data-route="#/sections" class="tab"><i><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></i><span>الأقسام</span></button>
+    <button data-route="#/bank" class="tab"><i><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16Z"/><path d="M13.5 5.5 18 10"/></svg></i><span>بنك الأسئلة</span></button>
+    <button data-route="#/fav" class="tab"><i><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 17l-5.3 2.8 1.1-5.9L3.5 9.8l5.9-.8Z"/></svg></i><span>المفضلة</span></button>
+    <button data-route="#/more" class="tab"><i><svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></i><span>المزيد</span></button>
+  </nav>
+</div>
+
+<div id="toast" class="toast"></div>
+<div id="sheetBack" class="sheet-back hidden"><div id="sheet" class="sheet"></div></div>
+<div id="modalBack" class="modal-back hidden"><div id="modal" class="modal"></div></div>
+
+<script src="https://cdn.jsdelivr.net/gh/ahmedashrafeg/ahmedashrafeg.github.io@main/emtehanaty-app/app-all.js"></script>
+</body>
+</html>
